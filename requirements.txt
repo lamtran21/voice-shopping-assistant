@@ -1,0 +1,14 @@
+# notebook pipeline
+chromadb>=1.5
+sentence-transformers>=6.0
+langgraph
+langchain
+langchain-ollama
+pydantic>=2.10
+rank-bm25>=0.2.2
+numpy
+
+# MCP server
+mcp>=2.3,<3
+requests>=2.32
+python-dotenv>=1.0
