@@ -12,3 +12,10 @@ numpy
 mcp>=2.3,<3
 requests>=2.32
 python-dotenv>=1.0
+
+# TTS (tts/)
+openai>=1.60
+# pyttsx3>=2.98       # optional offline voice (Linux also needs: apt install espeak-ng)
+
+# tests
+pytest>=8
