@@ -102,7 +102,7 @@ install that provider's `langchain-*` package and add the API key to Colab Secre
 ## Setup and run (Google Colab)
 
 1. Open the pipeline notebook (use the full notebook if you also want the evaluation cells) and, for the default Ollama model, choose a GPU runtime (T4).
-2. Clone the repo into `/content` so `mcp_server/` sits next to the notebook's folder, and add `SERPER_API_KEY` to Colab Secrets (key icon, notebook access on).
+2. Clone the repo into `/content` and add `SERPER_API_KEY` to Colab Secrets (notebook access on). The root README's Colab quick start has the exact cell; the notebook finds `/content/<repo>/mcp_server/server.py` on its own.
 3. Run the install cell (Chroma, sentence-transformers, LangGraph, LangChain, `langchain-ollama`, `rank-bm25`, and for MCP `mcp requests python-dotenv`).
 4. Run the configuration cell. With the Ollama provider it installs Ollama and pulls the model.
 5. Load the catalog JSON. The Drive cell finds the file by name (or by file id) through the Drive API and works for files shared with you; the upload cell is the alternative.

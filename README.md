@@ -24,14 +24,20 @@ It's a LangGraph agent with agentic RAG, running a local Ollama `llama3.1:8b` in
 
 ## Quick start (Colab)
 
-1. Clone the repo into `/content`:
-   ```bash
-   !git clone <repo-url> /content/<repo-name>
-   ```
-2. Add `SERPER_API_KEY` in Colab Secrets (key icon on the left, turn on notebook access).
+1. Open the notebook from GitHub: in Colab, File > Open notebook > GitHub, tick "Include private repos", pick `lamtran21/voice-shopping-assistant` and `Agentic RAG + LangGraph/PipelineNotebook.ipynb`. Pick a GPU runtime (T4).
+2. In Colab Secrets (key icon on the left) add, with notebook access on:
+   - `SERPER_API_KEY`: your Serper key
+   - `GITHUB_TOKEN`: a GitHub token with read access to this repo (GitHub > Settings > Developer settings > Fine-grained tokens), needed because the repo is private
+
    Every new copy of the notebook asks for access again. If you click "Grant access" after the tools cell already ran, rerun the tools cell.
-3. Open `Agentic RAG + LangGraph/PipelineNotebook.ipynb` and pick a GPU runtime (T4).
-4. Run the cells in order.
+3. Add a cell at the top and run it. It clones the repo (so the notebook can find `mcp_server/`) and copies the catalog where the notebook looks for it:
+   ```python
+   from google.colab import userdata
+   token = userdata.get("GITHUB_TOKEN")
+   !git clone -q https://{token}@github.com/lamtran21/voice-shopping-assistant.git /content/voice-shopping-assistant
+   !cp "/content/voice-shopping-assistant/EDA + Data Processing/amazon_products_toys_processed.json" /content/
+   ```
+4. Run the cells in order. Skip the Google Drive cell (`auth.authenticate_user()`); the next cell loads the catalog you just copied.
 
 The tools cell starts the MCP server for you and prints the tools it found. Set `USE_MCP=0` to skip MCP and use the local tools.
 
