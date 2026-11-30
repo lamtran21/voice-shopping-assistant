@@ -27,14 +27,27 @@ def _env_list(name: str, default: str) -> list[str]:
 @dataclass
 class TTSConfig:
     # Provider selection
-    provider: str = "openai"
+    provider: str = "xtts"
     fallbacks: list[str] = field(default_factory=lambda: ["pyttsx3", "silent"])
 
     # Output
-    audio_format: str = "mp3"  # mp3 | wav (provider support varies, see README)
+    audio_format: str = "wav"  # wav | mp3 (providers that can't do it use their own)
     speed: float = 1.0
 
-    # OpenAI
+    # Edge TTS (optional: free neural voices, no key, needs internet)
+    edge_voice: str = "en-US-AriaNeural"
+    edge_pitch: str = "+0Hz"
+
+    # Coqui XTTS-v2 (default; runs only on a GPU runtime such as Colab, ~2 GB model)
+    xtts_model: str = "tts_models/multilingual/multi-dataset/xtts_v2"
+    xtts_speaker: str = "Ana Florence"
+    xtts_speaker_wav: str = ""
+    xtts_language: str = "en"
+    xtts_device: str = "auto"
+    xtts_require_gpu: bool = True  # skip XTTS (use the fallback) when there's no CUDA GPU
+    coqui_tos_agreed: bool = False
+
+    # OpenAI (optional, needs a key)
     openai_model: str = "gpt-4o-mini-tts"
     openai_voice: str = "alloy"
     openai_instructions: str = (
@@ -64,10 +77,19 @@ class TTSConfig:
     @classmethod
     def from_env(cls) -> "TTSConfig":
         return cls(
-            provider=_env("TTS_PROVIDER", "openai").lower(),
+            provider=_env("TTS_PROVIDER", "xtts").lower(),
             fallbacks=_env_list("TTS_FALLBACK_PROVIDERS", "pyttsx3,silent"),
-            audio_format=_env("TTS_FORMAT", "mp3").lower(),
+            audio_format=_env("TTS_FORMAT", "wav").lower(),
             speed=float(_env("TTS_SPEED", "1.0")),
+            edge_voice=_env("EDGE_TTS_VOICE", "en-US-AriaNeural"),
+            edge_pitch=_env("EDGE_TTS_PITCH", "+0Hz"),
+            xtts_model=_env("XTTS_MODEL", cls.xtts_model),
+            xtts_speaker=_env("XTTS_SPEAKER", cls.xtts_speaker),
+            xtts_speaker_wav=_env("XTTS_SPEAKER_WAV", ""),
+            xtts_language=_env("XTTS_LANGUAGE", "en"),
+            xtts_device=_env("XTTS_DEVICE", "auto").lower(),
+            xtts_require_gpu=_env_bool("XTTS_REQUIRE_GPU", True),
+            coqui_tos_agreed=_env_bool("COQUI_TOS_AGREED", False),
             openai_model=_env("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"),
             openai_voice=_env("OPENAI_TTS_VOICE", "alloy"),
             openai_instructions=_env("OPENAI_TTS_INSTRUCTIONS", cls.openai_instructions),

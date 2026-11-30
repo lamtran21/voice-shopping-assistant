@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 
@@ -47,6 +50,10 @@ class Pyttsx3TTSProvider(TTSProvider):
                 data = f.read()
             if not data:
                 raise TTSError("pyttsx3 produced an empty file", retryable=False)
+            if data[:4] == b"FORM":  # macOS NSSpeech writes AIFF whatever the extension
+                data = aiff_to_wav(path, self.config.timeout_s)
+            if data[:4] != b"RIFF":
+                raise TTSError("pyttsx3 output is not WAV", retryable=False)
             return data
         except TTSError:
             raise
@@ -57,3 +64,24 @@ class Pyttsx3TTSProvider(TTSProvider):
                 os.remove(path)
             except OSError:
                 pass
+
+
+def aiff_to_wav(path: str, timeout: float = 20.0) -> bytes:
+    """Convert an AIFF file to 16-bit PCM WAV with macOS's built-in afconvert."""
+    tool = shutil.which("afconvert")
+    if not tool:
+        raise TTSError(f"pyttsx3 wrote AIFF and afconvert is missing ({sys.platform})", retryable=False)
+    fd, out = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        subprocess.run([tool, "-f", "WAVE", "-d", "LEI16", path, out], check=True,
+                       capture_output=True, timeout=timeout)
+        with open(out, "rb") as f:
+            return f.read()
+    except (subprocess.SubprocessError, OSError) as e:
+        raise TTSError(f"AIFF to WAV conversion failed: {e}", retryable=False) from e
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass

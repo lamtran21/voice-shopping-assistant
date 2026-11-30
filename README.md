@@ -9,7 +9,8 @@ Shopping assistant over a 2020 Amazon catalog (toys, home & kitchen), with live 
 | `EDA + Data Processing/` | Data cleaning notebook, raw CSV, processed catalog JSON |
 | `Agentic RAG + LangGraph/` | `PipelineNotebook.ipynb` (run this), REFERENCE notebook (same + evaluation) |
 | `mcp_server/` | `server.py`: `rag.search` (catalog) and `web.search` (Serper) |
-| `tts/` | Text-to-speech: turns the answer into a spoken reply of 15 s or less (OpenAI TTS, offline fallback) |
+| `tts/` | Text-to-speech: turns the answer into a spoken reply of 15 s or less (Coqui XTTS-v2 in Colab, built-in voice on laptops) |
+| `asr/`, `voice/` | Speech-to-text (faster-whisper) and the talk-back-and-forth loop; run it in Colab with `tts/Voice_Chat_Colab.ipynb` |
 | `tests/` | Offline tests (`pytest`) |
 
 ## Run in Colab
@@ -46,6 +47,6 @@ audio = speak_final(run_agent(transcript, session_id))   # reads result["spoken"
 st.audio(audio.audio, format=audio.mime_type)             # in Streamlit
 ```
 
-Set `OPENAI_API_KEY` in `.env` (or Colab Secrets) for OpenAI TTS. Without it, the offline voice (`pip install pyttsx3`) or a silent clip is used, so the app keeps working. Try it with `python -m tts "Hello there"`. The LangGraph node, providers and settings are in the [TTS README](tts/README.md).
+No API key needed. In Colab (GPU) the voice is Coqui XTTS-v2: add the install cell from the [TTS README](tts/README.md) (about 2 GB model download per runtime, non-commercial license). On a laptop nothing heavy is installed: the computer's built-in voice speaks instead, then a silent clip as a last resort, so the app keeps working. Try it with `python -m tts "Hello there"`. The LangGraph node, providers and settings are in the [TTS README](tts/README.md).
 
 More: [pipeline README](Agentic%20RAG%20%2B%20LangGraph/README.md), [MCP server README](mcp_server/README.md), [TTS README](tts/README.md).

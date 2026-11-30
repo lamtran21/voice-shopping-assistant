@@ -4,8 +4,8 @@ Turns the agent's answer into a short spoken reply (about 15 seconds or less) an
 Fragment-based: the whole reply is synthesized at once, then played (Record → Transcribe → Process → **Synthesize → Play**).
 
 ```
-run_agent(...)["final"]  ──►  spoken summary  ──►  chunks  ──►  provider chain  ──►  audio (mp3/wav)
-   {"spoken", "text",          clean + cut to       ≤ provider     openai → pyttsx3      + TTSResult
+run_agent(...)["final"]  ──►  spoken summary  ──►  chunks  ──►  provider chain  ──►  audio (wav)
+   {"spoken", "text",          clean + cut to       ≤ provider     xtts → pyttsx3        + TTSResult
     "table", ...}              ≤ 40 words (15 s)    char limit     → silent              (provider, text,
                                                                    cache · retries ·      seconds, cached,
                                                                    timeout · fallback     latency, errors)
@@ -13,12 +13,27 @@ run_agent(...)["final"]  ──►  spoken summary  ──►  chunks  ──►
 
 ## Quick start
 
+No API key needed. The default voice is **Coqui XTTS-v2**, an open-weight neural model that runs **only in Colab**
+on the team's GPU runtime. Nothing heavy is installed or run on a laptop: without a CUDA GPU, XTTS is skipped and the
+computer's built-in voice (pyttsx3) speaks instead.
+
+**In Colab** (T4 GPU), add one cell after the repo clone:
+
+```python
+!pip install -q "coqui-tts>=0.27" pyttsx3      # Colab already has PyTorch
+import os, sys; os.environ["COQUI_TOS_AGREED"] = "1"  # accept the XTTS-v2 license (see below)
+sys.path.insert(0, "/content/voice-shopping-assistant")  # where the README's clone cell puts the repo
+from tts.providers.xtts_provider import preload
+preload()                                        # downloads ~2 GB once per runtime, then loads to the GPU
+```
+
+**On a laptop:**
+
 ```bash
-pip install -r requirements.txt          # adds openai; pyttsx3 is optional (offline voice)
-cp .env.example .env                     # set OPENAI_API_KEY (or leave it empty for the offline voice)
+pip install -r requirements.txt          # pyttsx3 (local voice) and pytest; no XTTS, no PyTorch
 python -m tts "My top pick is the Snap Circuits Junior kit at **\$29.99** [27dafe72]."
-# -> tts_out.mp3  provider=openai  ~5.6s  cached=False
-pytest tests/test_tts.py                 # 27 offline tests, no keys or network
+# -> tts_out.wav  provider=pyttsx3  ~5.6s  (no GPU here, so XTTS is skipped)
+pytest tests/test_tts.py                 # offline tests, no keys, no downloads
 ```
 
 ## Using it
@@ -77,17 +92,35 @@ and `silent` is always appended last so the app never crashes on a voice failure
 
 | Provider | Needs | Notes |
 |---|---|---|
-| `openai` (default) | `OPENAI_API_KEY`, `openai` package | `gpt-4o-mini-tts` with style `instructions`; `tts-1` / `tts-1-hd` also work. 4,000 chars per request. |
+| `xtts` (default, alias `coqui`) | Colab GPU, `pip install coqui-tts` | Coqui XTTS-v2, open-weight neural voice, free, no key. ~2 GB model, 24 kHz WAV. Skipped without a CUDA GPU (`XTTS_REQUIRE_GPU=1`). Built-in voice `XTTS_SPEAKER` (default "Ana Florence") or clone one from a 6 to 30 s clip with `XTTS_SPEAKER_WAV`. |
+| `edge` (optional) | `pip install edge-tts`, internet | Free Microsoft neural voices, no key, no download, MP3. `EDGE_TTS_VOICE` (default `en-US-AriaNeural`). Unofficial API, so it could change without notice. |
+| `openai` (optional) | `OPENAI_API_KEY`, `pip install openai` | `gpt-4o-mini-tts` with style `instructions`; `tts-1` / `tts-1-hd` also work. 4,000 chars per request. |
 | `elevenlabs` | `ELEVENLABS_API_KEY` | Plain HTTPS, no package. mp3 only. |
-| `pyttsx3` | `pip install pyttsx3` (Linux: `apt install espeak-ng`) | Offline OS voice, WAV. Lower quality; keeps the demo talking with no network. |
+| `pyttsx3` (fallback) | `pip install pyttsx3` (Linux: `apt install espeak-ng`) | The OS voice (macOS, Windows SAPI5, Linux eSpeak), WAV. Robotic but instant; used on laptops (no GPU) and if XTTS fails. macOS AIFF output is converted to WAV with `afconvert`. |
 | `silent` | nothing | 0.5 s of silence; `result.ok` is False so the UI can say "voice unavailable". |
 
 Add a provider: subclass `tts.TTSProvider` (`name`, `max_chars`, `formats`, `synthesize(text, fmt) -> bytes`) and call
 `tts.register("name", MyProvider)`.
 
+### About XTTS-v2
+
+Not in `requirements.txt`, so a laptop install never pulls PyTorch or the model; only the Colab cell above installs it.
+
+- **Download and disk:** the first call downloads about 2 GB of weights into the Coqui cache
+  (`~/Library/Application Support/tts` on macOS, `~/.local/share/tts` on Linux; `TTS_HOME` moves it). Later runs
+  load from disk in several seconds; the model then stays in memory for the whole process. A new Colab runtime
+  downloads it again.
+- **Speed:** on a Colab T4 a 15 s reply usually takes a few seconds (not yet measured for this repo). On a CPU it
+  would be much slower, which is why `XTTS_REQUIRE_GPU=1` skips it there. Repeated questions play instantly from the cache.
+- **License:** the XTTS-v2 weights are under the [Coqui Public Model License](https://coqui.ai/cpml), which allows
+  **non-commercial** use only. A class project is fine; a commercial product would need another provider.
+  The library itself (`coqui-tts`, maintained by Idiap) is MPL-2.0. Set `COQUI_TOS_AGREED=1` to accept the model
+  license; without it the library asks interactively and, in a web app with no terminal, XTTS is skipped and the
+  fallback voice is used.
+
 ## Reliability
 
-- **Timeouts:** `TTS_TIMEOUT_S` per request (default 20 s).
+- **Timeouts:** `TTS_TIMEOUT_S` per request for the cloud providers (default 20 s). Edge TTS gets a connect timeout of `TTS_TIMEOUT_S` and an overall limit of 4× that.
 - **Retries:** `TTS_MAX_RETRIES` (2) with exponential backoff from `TTS_BACKOFF_S` (0.5 s, then 1 s). Bad requests
   and auth errors are not retried; they go straight to the next provider.
 - **Fallback:** on failure the next provider in the chain is tried; `result.errors` lists what failed.
@@ -102,9 +135,14 @@ Add a provider: subclass `tts.TTSProvider` (`name`, `max_chars`, `formats`, `syn
 
 | Variable | Default | |
 |---|---|---|
-| `TTS_PROVIDER` | `openai` | `openai`, `elevenlabs`, `pyttsx3`, `silent` |
+| `TTS_PROVIDER` | `xtts` | `xtts`, `edge`, `openai`, `elevenlabs`, `pyttsx3`, `silent` |
 | `TTS_FALLBACK_PROVIDERS` | `pyttsx3,silent` | comma separated, tried in order |
-| `TTS_FORMAT` | `mp3` | `mp3` or `wav` (providers that can't do it use their own) |
+| `TTS_FORMAT` | `wav` | `wav` or `mp3` (providers that can't do it use their own: XTTS and pyttsx3 are WAV, Edge is MP3) |
+| `XTTS_REQUIRE_GPU` | `1` | skip XTTS without a CUDA GPU; `0` allows a (slow) CPU run |
+| `EDGE_TTS_VOICE` / `EDGE_TTS_PITCH` | `en-US-AriaNeural` / `+0Hz` | `TTS_SPEED` sets the Edge speaking rate |
+| `COQUI_TOS_AGREED` | unset | `1` accepts the XTTS-v2 model license (XTTS only) |
+| `XTTS_SPEAKER` / `XTTS_SPEAKER_WAV` | `Ana Florence` / empty | built-in voice, or a reference clip to clone |
+| `XTTS_LANGUAGE` / `XTTS_DEVICE` / `XTTS_MODEL` | `en` / `auto` / `tts_models/multilingual/multi-dataset/xtts_v2` | |
 | `TTS_SPEED` | `1.0` | also scales the word budget |
 | `TTS_MAX_SECONDS` / `TTS_WORDS_PER_MINUTE` | `15` / `160` | spoken summary budget |
 | `TTS_TIMEOUT_S` / `TTS_MAX_RETRIES` / `TTS_BACKOFF_S` | `20` / `2` / `0.5` | |
@@ -125,7 +163,9 @@ Add a provider: subclass `tts.TTSProvider` (`name`, `max_chars`, `formats`, `syn
 - Speaks only text the answerer and critic already produced (or a template of table values), so the voice can't
   add product claims that aren't on screen. An LLM summary is limited to facts in the answer and is trimmed after.
 - Refusals and clarifying questions are spoken as written.
-- Keys come from env vars / Colab Secrets only and are never logged or cached.
+- XTTS and pyttsx3 run inside the runtime, so no text leaves it. (Edge TTS, if chosen, sends the spoken text to Microsoft.)
+- Keys (only needed for the optional cloud providers) come from env vars / Colab Secrets and are never logged or cached.
+- Voice cloning (`XTTS_SPEAKER_WAV`) should only use a recording of someone who agreed to it.
 
 ## Evaluation hooks (ProofAgent)
 

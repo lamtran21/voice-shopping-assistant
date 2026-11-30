@@ -14,8 +14,15 @@ requests>=2.32
 python-dotenv>=1.0
 
 # TTS (tts/)
-openai>=1.60
-# pyttsx3>=2.98       # optional offline voice (Linux also needs: apt install espeak-ng)
+pyttsx3>=2.98          # local voice on laptops (Linux also needs: apt install espeak-ng)
+# Default voice Coqui XTTS-v2 is installed only in Colab (GPU): pip install "coqui-tts>=0.27". See tts/README.md.
+# edge-tts>=7.0        # optional: TTS_PROVIDER=edge
+# openai>=1.60         # optional: TTS_PROVIDER=openai
+
+# Voice chat (asr/, voice/): installed in Colab by tts/Voice_Chat_Colab.ipynb
+# faster-whisper>=1.1
+# av<19               # PyAV 19 broke faster-whisper 1.2.1's decoder (asr/ decodes itself; this is a safeguard)
+# gradio>=5
 
 # tests
 pytest>=8

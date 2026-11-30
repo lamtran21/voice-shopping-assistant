@@ -328,3 +328,115 @@ def test_openai_provider_builds_request(cfg, monkeypatch):
     assert seen["model"] == "gpt-4o-mini-tts" and seen["voice"] == "alloy"
     assert seen["response_format"] == "mp3" and "instructions" in seen
     assert seen["timeout"] == cfg.timeout_s and seen["max_retries"] == 0
+
+
+def test_pyttsx3_converts_macos_aiff(cfg, monkeypatch):
+    """macOS pyttsx3 writes AIFF into a .wav path; the provider must hand back real WAV."""
+    import sys
+    import types
+
+    from tts.providers import pyttsx3_provider as mod
+
+    class _Engine:
+        def setProperty(self, *a): pass
+        def save_to_file(self, text, path):
+            open(path, "wb").write(b"FORM\x00\x00\x00\x00AIFCfake")
+        def runAndWait(self): pass
+        def stop(self): pass
+
+    monkeypatch.setitem(sys.modules, "pyttsx3", types.SimpleNamespace(init=lambda: _Engine()))
+    converted = []
+    monkeypatch.setattr(mod, "aiff_to_wav", lambda path, timeout: converted.append(path) or silent_wav(0.1))
+    data = mod.Pyttsx3TTSProvider(cfg).synthesize("Hi.", "wav")
+    assert data[:4] == b"RIFF" and converted
+
+
+def test_xtts_is_default_and_calls_coqui_api(cfg, monkeypatch):
+    """XTTS provider with a stub `TTS.api` module (no 2 GB model download)."""
+    import sys
+    import types
+
+    from tts.providers import xtts_provider as mod
+
+    calls = {}
+
+    class _FakeTTS:
+        def __init__(self, model_name, progress_bar):
+            calls["model"] = model_name
+
+        def to(self, device):
+            calls["device"] = device
+            return self
+
+        def tts_to_file(self, text, file_path, **kw):
+            calls.update(kw, text=text)
+            open(file_path, "wb").write(silent_wav(0.2))
+
+    api = types.ModuleType("TTS.api")
+    api.TTS = _FakeTTS
+    pkg = types.ModuleType("TTS")
+    pkg.api = api
+    monkeypatch.setitem(sys.modules, "TTS", pkg)
+    monkeypatch.setitem(sys.modules, "TTS.api", api)
+    monkeypatch.setattr(mod, "_MODEL", None)
+    monkeypatch.delenv("TTS_PROVIDER", raising=False)
+    assert TTSConfig.from_env().provider == "xtts"
+
+    # No GPU: XTTS is skipped so nothing heavy runs on a laptop.
+    cfg.provider, cfg.fallbacks, cfg.xtts_device = "xtts", ["silent"], "cpu"
+    assert [p.name for p in TTSPipeline(cfg).providers()] == ["silent"]
+
+    cfg.xtts_require_gpu = False
+    pipe = TTSPipeline(cfg)
+    assert [p.name for p in pipe.providers()] == ["xtts", "silent"]
+    r = pipe.speak(FINAL)
+    assert r.provider == "xtts" and r.ok and r.audio_format == "wav"
+    assert calls["model"].endswith("xtts_v2") and calls["device"] == "cpu"
+    assert calls["speaker"] == "Ana Florence" and calls["language"] == "en"
+    assert "27dafe72" not in calls["text"]
+
+    cfg.xtts_speaker_wav = "/tmp/my_voice.wav"  # voice cloning swaps speaker for speaker_wav
+    calls.clear()
+    TTSPipeline(cfg).synthesize("Different text.")
+    assert calls["speaker_wav"] == "/tmp/my_voice.wav" and "speaker" not in calls
+
+
+def test_edge_streams_mp3(cfg, monkeypatch):
+    """Edge TTS provider with a stub `edge_tts` module (no network)."""
+    import sys
+    import types
+
+    seen = {}
+
+    class _Communicate:
+        def __init__(self, text, voice, **kw):
+            seen.update(kw, text=text, voice=voice)
+
+        async def stream(self):
+            yield {"type": "WordBoundary"}
+            yield {"type": "audio", "data": b"ID3"}
+            yield {"type": "audio", "data": b"-mp3"}
+
+    monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=_Communicate))
+    cfg.provider, cfg.fallbacks, cfg.audio_format, cfg.speed = "edge", ["silent"], "mp3", 1.1
+    r = TTSPipeline(cfg).speak(FINAL)
+    assert r.provider == "edge" and r.audio == b"ID3-mp3" and r.mime_type == "audio/mpeg"
+    assert seen["voice"] == "en-US-AriaNeural" and seen["rate"] == "+10%"
+    assert "27dafe72" not in seen["text"]
+
+
+def test_edge_network_error_falls_back(cfg, monkeypatch):
+    import sys
+    import types
+
+    class _Communicate:
+        def __init__(self, *a, **kw): pass
+
+        async def stream(self):
+            raise OSError("Cannot connect to host speech.platform.bing.com")
+            yield  # pragma: no cover
+
+    monkeypatch.setitem(sys.modules, "edge_tts", types.SimpleNamespace(Communicate=_Communicate))
+    cfg.provider, cfg.fallbacks = "edge", ["silent"]
+    r = TTSPipeline(cfg).synthesize("Hello.")
+    assert r.provider == "silent" and "edge" in r.errors[0]

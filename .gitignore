@@ -7,3 +7,5 @@ logs/
 agent_log.jsonl
 .cache/
 tts_out.*
+colab_bundle.zip
+colab_bundle.tmp
