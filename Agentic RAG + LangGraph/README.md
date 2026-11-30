@@ -80,6 +80,8 @@ Retrieval is hybrid and filtered:
 
 `RETRIEVAL_MODE=vector` switches the keyword part off, which is used for ablations.
 
+The notebook reuses the index in `chroma_db/` when the product data and embedding model match. Set `rebuild=True` in the index cell to force a rebuild.
+
 ## LLM configuration
 
 The model is chosen only through environment variables, and every node gets its model from one factory function (`get_llm`).
