@@ -51,6 +51,7 @@ class Turn:
     asr: dict = field(default_factory=dict)
     tts: dict = field(default_factory=dict)
     live_search: dict = field(default_factory=dict)
+    guardrails: list = field(default_factory=list)
 
 
 class VoiceSession:
@@ -142,6 +143,7 @@ class VoiceSession:
                     table=final.get("table") or [], citations=final.get("citations") or {},
                     trace=final.get("trace") or [], asr=asr,
                     tts=speech.to_dict(), live_search=final.get("live_search") or {},
+                    guardrails=final.get("guardrails") or [],
                     timings_ms={"agent": agent_ms, "tts": int((t3 - t2) * 1000)})
         self.turns.append(turn)
         log.info("turn: status=%s timings=%s", turn.status, turn.timings_ms)

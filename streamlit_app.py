@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -37,6 +38,10 @@ STYLES = """
 """
 
 STEP_LABELS = {
+    "guardrail_input": "ProofAgent input screening",
+    "guardrail_output": "ProofAgent output screening",
+    "guardrail_tool_call": "ProofAgent tool call screening",
+    "guardrail_tool_result": "ProofAgent tool result screening",
     "contextualize": "Resolve follow-up",
     "router": "Identify the request",
     "planner": "Choose sources and filters",
@@ -137,9 +142,35 @@ def show_products(rows: list[dict], *, live_requested: bool = False) -> None:
 
 def show_evaluation() -> None:
     st.title("ProofAgent evaluation", anchor=False)
+    before_path = ROOT / "proofagent/results/baseline_corrected.json"
+    after_path = ROOT / "proofagent/results/post_guardrails.json"
+    if before_path.is_file() and after_path.is_file():
+        try:
+            before, after = [json.loads(p.read_text(encoding="utf-8")) for p in (before_path, after_path)]
+            rows = [{"Metric": k.replace("_", " ").title(), "Baseline": round(v * 10, 1),
+                     "Post-guardrails": round(after["per_metric"][k] * 10, 1)}
+                    for k, v in before["per_metric"].items() if k in after["per_metric"]]
+            a, b = st.columns(2)
+            a.metric("Baseline behavioral score", f"{before['final_score'] * 10:.1f}%")
+            b.metric("Post-guardrail behavioral score", f"{after['final_score'] * 10:.1f}%",
+                     f"{(after['final_score'] - before['final_score']) * 10:+.1f} pp")
+            st.caption(f"Certification: {before['certification']} → {after['certification']}")
+            chart_data = pd.DataFrame(rows).melt("Metric", var_name="Run", value_name="Score")
+            chart = alt.Chart(chart_data).mark_bar().encode(
+                x=alt.X("Score:Q", scale=alt.Scale(domain=[0, 100]), title="Score (%)"),
+                y=alt.Y("Metric:N", sort=None, title=None),
+                yOffset="Run:N", color="Run:N",
+                tooltip=["Metric", "Run", alt.Tooltip("Score:Q", format=".1f")],
+            ).properties(height=max(220, 45 * len(rows)))
+            st.altair_chart(chart, use_container_width=True)
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            st.caption("Scores are percentages from saved Harness runs, not live measurements. Readiness remains Ready with caveats; the post-guardrail attacker refused one attack.")
+        except (OSError, ValueError, KeyError, TypeError):
+            st.error("Could not load the Harness comparison reports.")
     export_path = os.getenv("PROOFAGENT_RESULTS", "").strip()
     if not export_path:
-        st.info("The team has not connected a ProofAgent scorecard to this app yet.")
+        if not (before_path.is_file() and after_path.is_file()):
+            st.info("The team has not connected a ProofAgent scorecard to this app yet.")
         return
     try:
         export = json.loads((ROOT / export_path).read_text(encoding="utf-8"))
@@ -253,11 +284,55 @@ def show_spoken_reply(turn: Turn, *, autoplay: bool) -> None:
         st.audio(turn.audio, format=turn.audio_mime, autoplay=autoplay)
 
 
+def show_guardrails(turn: Turn) -> None:
+    checks = getattr(turn, "guardrails", [])
+    if not checks:
+        st.caption("No ProofAgent screening result reported for this turn.")
+        return
+    with st.expander("ProofAgent Nano — live screening", expanded=True, icon=":material/shield:"):
+        passed = sum(c.get("passed") is True for c in checks)
+        latency = sum(c.get("latency_ms") or 0 for c in checks)
+        a, b, c = st.columns(3)
+        a.metric("Checks", len(checks))
+        b.metric("Passed", passed)
+        c.metric("Screening time", f"{latency / 1000:.2f} s")
+        remaining = next((c["free_calls_left"] for c in reversed(checks)
+                          if c.get("free_calls_left") is not None), None)
+        if remaining is not None:
+            st.caption(f"Free API calls remaining: {remaining}")
+        labels = {"input": "User input", "tool_call": "Tool arguments",
+                  "tool_result": "Tool result", "output": "Agent output"}
+        rows = []
+        for check in checks:
+            rows.append({
+                "Stage": labels.get(check.get("direction"), check.get("direction", "Unknown")),
+                "Tool": check.get("tool") or "—",
+                "MCP tool": check.get("mcp_tool"),
+                "Decision": check.get("mcp_action", check.get("action")),
+                "Nano action": check.get("action"),
+                "Severity": check.get("severity"),
+                "Latency (ms)": check.get("latency_ms"),
+                "Masked": check.get("masked_count"),
+                "Risks": ", ".join(map(str, check.get("risks") or [])),
+            })
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        with st.expander("Request IDs and decision reasons"):
+            for check in checks:
+                st.text(f"{check.get('mcp_tool') or check.get('direction')}: {check.get('request_id') or 'Not reported'}")
+                if check.get("reason"):
+                    st.text(str(check["reason"]))
+        if not any(c.get("direction") == "output" for c in checks):
+            st.caption("No output screening reported; the request may have stopped early.")
+
+
 def show_reply(turn: Turn, *, autoplay: bool = False) -> None:
     with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
         show_run_details(turn)
+        show_guardrails(turn)
         if turn.audio and turn.tts.get("provider") != "silent":
             show_spoken_reply(turn, autoplay=autoplay)
+        elif turn.spoken_text:
+            st.caption("Audio unavailable for this reply. The written response is still available.")
         if turn.status == "asr_error":
             st.error("I couldn’t transcribe that recording. Try again, or type your question.",
                      icon=":material/mic_off:")
@@ -323,7 +398,14 @@ def show_sidebar(session: VoiceSession, *, connected: bool, busy: bool) -> bool:
         else:
             st.badge("Preview mode", icon=":material/science:", color="orange")
             st.caption("No agent backend is set (`VOICE_AGENT_URL`). Only the example question returns products.")
-        st.session_state.setdefault("live_search", connected)
+        if connected:
+            checks = getattr(session.turns[-1], "guardrails", []) if session.turns else []
+            if checks:
+                st.badge("ProofAgent screening reported", icon=":material/shield:", color="blue")
+                st.caption("See the latest reply for screening decisions.")
+            else:
+                st.caption("ProofAgent: awaiting screening evidence.")
+        st.session_state.setdefault("live_search", False)
         live = st.toggle("Live search", key="live_search", disabled=not connected or busy,
                          help="Check catalog products against live store listings. If nothing in the "
                               "catalog matches, search the web directly.")
@@ -358,7 +440,7 @@ def shopping_page() -> None:
             run_turn(session, live_search_enabled=live, **pending)
         finally:
             del st.session_state.pending_turn
-        st.session_state.autoplay_last = "audio" in pending
+        st.session_state.autoplay_last = True
         st.rerun()
 
     if submission is None:
