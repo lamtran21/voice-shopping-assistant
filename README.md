@@ -35,7 +35,7 @@ uv run streamlit run streamlit_app.py --server.address 127.0.0.1
 
 Open `http://127.0.0.1:8501` to record, type, or upload a question. The first recording downloads the Whisper model if it is missing from the cache. Streamlit runs Whisper on the CPU by default. Set `ASR_DEVICE=cuda` in `.env` if your CUDA libraries are configured.
 
-In connected mode, **Live search** is on by default: the app checks relevant catalog products online, and if none match, it searches your request directly. Turn it off in the sidebar to use only the catalog.
+In connected mode, **Live search** is off by default, so each answer uses only the catalog and spends no Serper credits. Turn it on in the sidebar to check the top catalog products against current store listings. If nothing in the catalog matches, it searches your request directly.
 
 The final integrated pipeline was tested locally using catalog-based retrieval. Live web search was not fully verified end to end in the final integration.
 

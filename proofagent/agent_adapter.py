@@ -24,7 +24,10 @@ PIPELINE_DIR = REPO_ROOT / "Agentic RAG + LangGraph"
 
 LOG_FILE = PIPELINE_DIR / "agent_log.jsonl"
 
-CATALOG_FILE = PIPELINE_DIR / "amazon_products_toys_processed.json"
+# Same default as mcp_server/server.py; the catalog is not copied into PIPELINE_DIR.
+CATALOG_FILE = Path(os.getenv("CATALOG_PATH") or (
+    REPO_ROOT / "EDA + Data Processing" / "amazon_products_toys_processed.json"
+))
 
 
 # Independent catalog evidence

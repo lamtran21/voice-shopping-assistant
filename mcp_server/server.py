@@ -42,7 +42,9 @@ MAX_PER_MIN  = int(env("WEB_MAX_PER_MIN", "30"))
 MAX_CALLS    = int(env("WEB_MAX_CALLS", "300"))   # upstream calls per server run (protects free credits)
 # used/resale marketplaces are blocked by default: their prices are not store prices
 RESALE       = "poshmark.com,ebay.com,mercari.com,depop.com,offerup.com,thredup.com,craigslist.org"
-BLOCKED      = {d.strip().lower() for d in env("WEB_BLOCKED_DOMAINS", RESALE).split(",") if d.strip()}
+# general search also returns social posts and wikis; they are not listings
+NOT_STORES   = "pinterest.com,facebook.com,instagram.com,tiktok.com,youtube.com,reddit.com,fandom.com,wikipedia.org"
+BLOCKED      = {d.strip().lower() for d in env("WEB_BLOCKED_DOMAINS", RESALE + "," + NOT_STORES).split(",") if d.strip()}
 ALLOWED      = {d.strip().lower() for d in env("WEB_ALLOWED_DOMAINS").split(",") if d.strip()}
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -242,6 +244,10 @@ def domain_ok(url, seller=None):
     match = lambda ds: any(host == d or host.endswith("." + d) or (seller and d.split(".")[0] in seller) for d in ds)
     return not match(BLOCKED) and (not ALLOWED or match(ALLOWED))
 
+def usable_hits(hits):
+    """Keep hits with a link from an allowed seller."""
+    return [h for h in hits if h["url"] and domain_ok(h["url"], h.get("seller"))]
+
 def shopping_query(q):
     # the notebook appends "price availability"; shopping search works better without it
     return re.sub(r"\b(current|latest|price|prices|availability|available|in stock|right now)\b", " ", q, flags=re.I).strip() or q
@@ -352,7 +358,18 @@ def web_search_tool(query: str = Field(description="What to look up, e.g. a prod
         cached, results = False, []
         try:
             rate_limit()
-            results = [h for h in serper(query, k, mode) if h["url"] and domain_ok(h["url"], h.get("seller"))][:k]
+            results = usable_hits(serper(query, k, mode))[:k]
+            # Shopping often has nothing usable: many hits have no link, and older products are mostly
+            # listed on resale sites, which are blocked. Store pages from a normal search fill the gap.
+            if mode == "shopping" and len(results) < k:
+                try:
+                    rate_limit()
+                    seen = {h["url"] for h in results}
+                    results += [h for h in usable_hits(serper(query, k, "general")) if h["url"] not in seen]
+                    results = results[:k]
+                except Exception as e:
+                    if not results: raise
+                    print(f"web.search general fallback failed: {type(e).__name__}", file=sys.stderr)
             for h in results: WebHit(**h, retrieved_at=now)      # validate before it goes in the cache
             provider = "serper"
         except Exception as e:

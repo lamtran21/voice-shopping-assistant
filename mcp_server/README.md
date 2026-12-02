@@ -60,7 +60,7 @@ Output:
    "seller": "Target", "retrieved_at": "2026-11-28T03:10:00+00:00"}]}
 ```
 
-`shopping` mode gives store listings with prices and ratings. `general` mode gives web pages; price and availability are pulled from the snippet when they're there.
+`shopping` mode gives store listings with prices and ratings. `general` mode gives web pages; price and availability are pulled from the snippet when they're there. If `shopping` returns fewer than `k` usable hits (many hits have no link, and older products are listed mostly on blocked resale sites), the tool tops up the list with `general` hits. That costs one more Serper search.
 
 ## Caching, limits, logging
 
@@ -72,7 +72,7 @@ Output:
 ## Safety
 
 - Web text is untrusted: HTML is stripped and snippets are cut to 300 chars before the agent sees them.
-- Used/resale sites (Poshmark, eBay, Mercari, ...) are blocked by default, since their prices aren't store prices. `WEB_BLOCKED_DOMAINS` replaces that list; `WEB_ALLOWED_DOMAINS` keeps only the sites you list. Both also match the seller name, since shopping links all point to google.com.
+- Used/resale sites (Poshmark, eBay, Mercari, ...) are blocked by default, since their prices aren't store prices. So are social media and wiki sites (Pinterest, Facebook, Fandom, ...), which turn up in general search but aren't listings. `WEB_BLOCKED_DOMAINS` replaces that list; `WEB_ALLOWED_DOMAINS` keeps only the sites you list. Both also match the seller name, since shopping links all point to google.com.
 - Only the server reads the Serper key. Error messages have it masked.
 
 ## Test modes
