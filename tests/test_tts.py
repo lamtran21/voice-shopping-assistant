@@ -345,6 +345,7 @@ def test_pyttsx3_converts_macos_aiff(cfg, monkeypatch):
         def stop(self): pass
 
     monkeypatch.setitem(sys.modules, "pyttsx3", types.SimpleNamespace(init=lambda: _Engine()))
+    monkeypatch.setattr(mod.shutil, "which", lambda name: None)   # hide macOS `say`: test the engine path
     converted = []
     monkeypatch.setattr(mod, "aiff_to_wav", lambda path, timeout: converted.append(path) or silent_wav(0.1))
     data = mod.Pyttsx3TTSProvider(cfg).synthesize("Hi.", "wav")

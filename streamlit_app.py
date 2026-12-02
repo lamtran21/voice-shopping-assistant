@@ -97,6 +97,21 @@ def step_description(step: dict) -> str:
     return summary
 
 
+def reply_markdown(text: str) -> str:
+    """Keep the agent's line breaks: Markdown joins single newlines, so "•" lines become
+    list items and other lines get hard breaks. "$" is escaped so prices never turn into math."""
+    lines = []
+    for line in text.replace("$", r"\$").splitlines():
+        bullet = re.match(r"\s*[•●▪‣◦]\s*", line)
+        if bullet:
+            lines.append("- " + line[bullet.end():])
+        elif lines and lines[-1].startswith("- ") and line.strip():
+            lines.extend(["", line])        # a paragraph after a list must not join the last item
+        else:
+            lines.append(line)
+    return re.sub(r"(?<=[^\n])\n(?=[^\n-])", "  \n", "\n".join(lines))
+
+
 def web_url(value: str | None) -> str | None:
     if not isinstance(value, str):
         return None
@@ -340,7 +355,7 @@ def show_reply(turn: Turn, *, autoplay: bool = False) -> None:
             st.error("The shopping agent couldn’t finish this request. Check that the agent backend "
                      "is running, then try again.", icon=":material/error:")
         else:
-            st.markdown(turn.reply_text)
+            st.markdown(reply_markdown(turn.reply_text))
         show_live_search_note(turn)
         if turn.table:
             show_products(turn.table, live_requested=bool(turn.live_search.get("requested")

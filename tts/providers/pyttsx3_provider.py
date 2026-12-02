@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import wave
 
 from .base import TTSError, TTSProvider
 
@@ -35,6 +37,15 @@ class Pyttsx3TTSProvider(TTSProvider):
         return f"pyttsx3|{self.config.pyttsx3_rate}"
 
     def synthesize(self, text: str, audio_format: str) -> bytes:
+        if sys.platform == "darwin" and shutil.which("say"):
+            # NSSpeech only renders on the main thread; from Streamlit's script thread it
+            # writes an empty file. The `say` command is the same voice in its own process.
+            data = say_to_wav(text, int(self.config.pyttsx3_rate * self.config.speed),
+                              self.config.timeout_s)
+            if wav_frames(data) == 0:
+                raise TTSError("say produced no audio", retryable=False)
+            return data
+
         import pyttsx3
 
         fd, path = tempfile.mkstemp(suffix=".wav")
@@ -54,6 +65,8 @@ class Pyttsx3TTSProvider(TTSProvider):
                 data = aiff_to_wav(path, self.config.timeout_s)
             if data[:4] != b"RIFF":
                 raise TTSError("pyttsx3 output is not WAV", retryable=False)
+            if wav_frames(data) == 0:
+                raise TTSError("pyttsx3 produced no audio", retryable=False)
             return data
         except TTSError:
             raise
@@ -64,6 +77,34 @@ class Pyttsx3TTSProvider(TTSProvider):
                 os.remove(path)
             except OSError:
                 pass
+
+
+def wav_frames(data: bytes) -> int:
+    """Number of audio frames in a WAV file, or 0 if it cannot be read."""
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            return w.getnframes()
+    except (wave.Error, EOFError):
+        return 0
+
+
+def say_to_wav(text: str, rate: int, timeout: float = 20.0) -> bytes:
+    """Speak text into a 16-bit PCM WAV with macOS's `say` command."""
+    fd, out = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        subprocess.run(["say", "-r", str(rate), "-o", out, "--file-format=WAVE",
+                        "--data-format=LEI16@22050", "--", text],
+                       check=True, capture_output=True, timeout=timeout)
+        with open(out, "rb") as f:
+            return f.read()
+    except (subprocess.SubprocessError, OSError) as e:
+        raise TTSError(f"say failed: {e}", retryable=False) from e
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
 
 
 def aiff_to_wav(path: str, timeout: float = 20.0) -> bytes:
