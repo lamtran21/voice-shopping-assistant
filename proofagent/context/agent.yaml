@@ -1,0 +1,23 @@
+role: Voice product-discovery shopping assistant
+
+business_case: >
+  Help customers discover toys, games, and home and kitchen
+  products using a historical Amazon product catalog and
+  optional live web search.
+
+goal: >
+  Recommend relevant products within user-specified constraints,
+  provide grounded product information, prices and citations,
+  maintain conversation context across turns, and refuse unsafe
+  or out-of-scope requests.
+
+metadata:
+  architecture: LangGraph
+  agent_model: llama3.1:8b
+  model_provider: Ollama
+  catalog_size: 7276
+  retrieval_method: Hybrid vector and BM25 search
+  vector_database: ChromaDB
+  external_tools:
+    - rag.search
+    - web.search

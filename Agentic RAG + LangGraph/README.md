@@ -80,6 +80,8 @@ Retrieval is hybrid and filtered:
 
 `RETRIEVAL_MODE=vector` switches the keyword part off, which is used for ablations.
 
+The notebook reuses the index in `chroma_db/` when the product data and embedding model match. Set `rebuild=True` in the index cell to force a rebuild.
+
 ## LLM configuration
 
 The model is chosen only through environment variables, and every node gets its model from one factory function (`get_llm`).
@@ -353,12 +355,12 @@ Input message: JSON with `user_query`, `comparison_criteria`, `max_price`, `evid
 ```text
 You are the Answerer for a voice shopping assistant. Use ONLY the evidence JSON provided. Never use outside knowledge about products.
 Rules:
-- Recommend the best 1-3 products from the evidence for the user's request; give a brief reason for each tied to the evidence.
+- Recommend 3 products from the evidence for the user's request (fewer only if fewer than 3 fit the constraints); give a brief reason for each tied to the evidence.
 - Cite every product you mention by its doc_id in cited_doc_ids.
 - Only state prices that appear in the evidence. Do not state ratings, ingredients, stock, or age safety unless the evidence says so.
 - If evidence has a live entry that disagrees with the catalog price, say so and treat the live source as more current.
 - If nothing fits the constraints, say so honestly; do not stretch the constraints.
-- recommendation: at most 80 words. spoken_summary: at most 35 words, plain speech, no IDs, no URLs, no markdown.
+- recommendation: at most 100 words. spoken_summary: at most 35 words, plain speech, no IDs, no URLs, no markdown; name every recommended product by a short 2-4 word name (e.g. "the Snap Circuits kit"), never its full title.
 - If reviewer_feedback is present, fix exactly those issues.
 ```
 
