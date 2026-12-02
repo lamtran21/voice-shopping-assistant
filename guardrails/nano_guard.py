@@ -1,4 +1,5 @@
 import os
+import json
 import time
 import asyncio
 import httpx
@@ -287,14 +288,28 @@ def _screen_tool(
             if safe_content is None:
                 raise RuntimeError("Missing approved content")
 
-            if isinstance(original_content, (dict, list)):
+            # Nano returns structured content as a JSON string, and on long payloads that
+            # string can come back cut off. If Nano changed nothing (PASS/FLAG, nothing masked),
+            # the original is exactly what it approved, so use it. Masked content must parse.
+            unchanged = (
+                nano_action in {"PASS", "FLAG"}
+                and not result["masked_count"]
+            )
 
-                if isinstance(safe_content, str):
-                    import json
+            if isinstance(original_content, (dict, list)) and isinstance(safe_content, str):
+
+                try:
                     safe_content = json.loads(safe_content)
 
+                except json.JSONDecodeError:
+                    if not unchanged:
+                        raise
+                    safe_content = original_content
+
             if type(safe_content) is not type(original_content):
-                raise RuntimeError("Invalid approved content type")
+                if not unchanged:
+                    raise RuntimeError("Invalid approved content type")
+                safe_content = original_content
 
             result["passed"] = True
             result["safe_content"] = safe_content
@@ -338,7 +353,7 @@ def screen_tool_call(tool: str, arguments: dict) -> dict:
     )
 
 
-def screen_tool_result(tool: str, result) -> dict:
+def _screen_one_result(tool: str, result) -> dict:
 
     return _screen_tool(
         mcp_tool="check_tool_result",
@@ -349,3 +364,97 @@ def screen_tool_result(tool: str, result) -> dict:
         direction="tool_result",
         original_content=result,
     )
+
+
+# Nano's masked copy of a long result can come back cut off, so long result
+# lists are screened in pieces of about this many characters of JSON.
+RESULT_CHUNK_CHARS = 3000
+
+_SEVERITY_ORDER = ["none", "low", "medium", "high", "critical", "unknown"]
+
+
+def _chunks(items: list, limit: int) -> list:
+
+    chunks, current, size = [], [], 0
+
+    for item in items:
+        item_size = len(json.dumps(item, ensure_ascii=False, default=str))
+
+        if current and size + item_size > limit:
+            chunks.append(current)
+            current, size = [], 0
+
+        current.append(item)
+        size += item_size
+
+    if current:
+        chunks.append(current)
+
+    return chunks
+
+
+def _merge_results(parts: list) -> dict:
+    """Combine piece-by-piece checks into one result in the usual format."""
+
+    failed = [part for part in parts if not part["passed"]]
+    first = failed[0] if failed else parts[0]
+    passed = not failed
+
+    def worst(key, order):
+        values = [part.get(key) for part in parts]
+        return max(values, key=lambda v: order.index(v) if v in order else len(order))
+
+    merged = dict(first)
+    merged.update({
+        "passed": passed,
+        "safe_content": (
+            [item for part in parts for item in part["safe_content"]]
+            if passed else None
+        ),
+        "severity": worst("severity", _SEVERITY_ORDER),
+        "risks": list(dict.fromkeys(
+            risk for part in parts for risk in part.get("risks") or []
+        )),
+        "masked_count": sum(part.get("masked_count") or 0 for part in parts),
+        # The pieces are screened at the same time, so the slowest one is the wait.
+        "latency_ms": max(part.get("latency_ms") or 0 for part in parts),
+        "reason": " | ".join(dict.fromkeys(
+            part["reason"] for part in parts if part.get("reason")
+        )) or None,
+        "request_id": ", ".join(
+            part["request_id"] for part in parts if part.get("request_id")
+        ) or None,
+        "free_calls_left": min(
+            (part["free_calls_left"] for part in parts
+             if part.get("free_calls_left") is not None),
+            default=None,
+        ),
+        "chunks": len(parts),
+    })
+
+    if passed:
+        # Show the strongest change Nano made (MASK over FLAG over PASS).
+        for action in ("SANITISE", "MASK", "FLAG"):
+            match = next((part for part in parts if part["action"] == action), None)
+            if match:
+                merged["action"] = match["action"]
+                merged["mcp_action"] = match["mcp_action"]
+                break
+
+    return merged
+
+
+def screen_tool_result(tool: str, result) -> dict:
+
+    if not isinstance(result, list):
+        return _screen_one_result(tool, result)
+
+    chunks = _chunks(result, RESULT_CHUNK_CHARS)
+
+    if len(chunks) <= 1:
+        return _screen_one_result(tool, result)
+
+    with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
+        parts = list(executor.map(lambda chunk: _screen_one_result(tool, chunk), chunks))
+
+    return _merge_results(parts)
